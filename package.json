@@ -16,7 +16,6 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "call": "tsx src/cli/call.ts",
-    "raw-to-wav": "tsx tools/raw-to-wav.ts",
     "dump-to-wavs": "tsx tools/dump-to-wavs.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

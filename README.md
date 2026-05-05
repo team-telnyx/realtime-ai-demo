@@ -219,7 +219,6 @@ src/
   tools/
     todos.ts              get_todos_for_today tool definition + dispatcher
 tools/
-  raw-to-wav.ts           wrap any raw int16 dump in a WAV header
   dump-to-wavs.ts         convert a whole dumps/<call>/ directory to WAVs
 todos.md                  data the tool reads
 ```
