@@ -90,3 +90,27 @@ export async function dial(opts: DialOptions): Promise<DialResult> {
   };
 }
 
+export interface HangupOptions {
+  apiKey: string;
+  callControlId: string;
+}
+
+/** POST /v2/calls/{id}/actions/hangup. 422 is fine — it means the call was
+ *  already torn down (e.g. caller hung up first). */
+export async function hangup(opts: HangupOptions): Promise<void> {
+  const res = await fetch(
+    `${TELNYX_API}/calls/${encodeURIComponent(opts.callControlId)}/actions/hangup`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ command_id: randomUUID() }),
+    },
+  );
+  if (!res.ok && res.status !== 422) {
+    const text = await res.text();
+    err("telnyx", `hangup failed: ${res.status}`, text);
+  }
+}
