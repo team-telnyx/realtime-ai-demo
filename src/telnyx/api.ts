@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { log, err } from "../log.js";
+import type { CodecProfile } from "../codecs.js";
 
 const TELNYX_API = "https://api.telnyx.com/v2";
 
@@ -10,6 +11,7 @@ export interface DialOptions {
   from: string;
   streamUrl: string;
   streamAuthToken: string;
+  codec: CodecProfile;
   /** base64-encoded string round-tripped through call.* webhooks. */
   clientState?: string;
 }
@@ -25,8 +27,9 @@ export interface DialResult {
  * configured on the dial, so Telnyx opens our WebSocket as soon as the call
  * connects (no separate streaming_start round-trip needed).
  *
- * Audio is forced to PCMU 8 kHz so we can pass frames straight through to
- * OpenAI Realtime (which natively accepts audio/pcmu) with zero transcoding.
+ * Codec selection is delegated to the caller via opts.codec; both the inbound
+ * stream codec and the bidirectional reverse codec are pinned to that profile
+ * so the wire format stays consistent in both directions.
  */
 export async function dial(opts: DialOptions): Promise<DialResult> {
   const body = {
@@ -35,10 +38,11 @@ export async function dial(opts: DialOptions): Promise<DialResult> {
     from: opts.from,
     stream_url: opts.streamUrl,
     stream_track: "inbound_track",
-    stream_codec: "PCMU",
+    stream_codec: opts.codec.telnyx.streamCodec,
     stream_bidirectional_mode: "rtp",
-    stream_bidirectional_codec: "PCMU",
-    stream_bidirectional_sampling_rate: 8000,
+    stream_bidirectional_codec: opts.codec.telnyx.streamBidirectionalCodec,
+    stream_bidirectional_sampling_rate:
+      opts.codec.telnyx.streamBidirectionalSamplingRate,
     // For a single-leg outbound call there is no "opposite" leg — the callee
     // IS the leg the stream was set up on — so audio must target "self" or
     // it gets routed to a leg that doesn't exist and is silently dropped.
@@ -48,6 +52,10 @@ export async function dial(opts: DialOptions): Promise<DialResult> {
     command_id: randomUUID(),
     answering_machine_detection: "disabled",
   };
+  log(
+    "telnyx",
+    `dial requested codec=${opts.codec.telnyx.streamCodec}@${opts.codec.telnyx.streamBidirectionalSamplingRate}`,
+  );
 
   const res = await fetch(`${TELNYX_API}/calls`, {
     method: "POST",

@@ -6,16 +6,23 @@ import { log, warn } from "./log.js";
 import { dial } from "./telnyx/api.js";
 import { parseTelnyxWebhook } from "./telnyx/webhook.js";
 import { CallSession } from "./bridge/session.js";
+import { CODECS, parseCodec, type CodecProfile } from "./codecs.js";
 
 export const STREAM_PATH = "/media-stream";
 export const WEBHOOK_PATH = "/webhook";
 export const TRIGGER_PATH = "/start-call";
 
+interface PendingCall {
+  token: string;
+  expiresAt: number;
+  codec: CodecProfile;
+}
+
 export class AppServer {
   private http: Server;
   private wss: WebSocketServer;
-  /** call_control_id -> per-call auth token issued for the WS upgrade. */
-  private pendingTokens = new Map<string, { token: string; expiresAt: number }>();
+  /** placeholder callId -> per-call upgrade token + chosen codec. */
+  private pendingTokens = new Map<string, PendingCall>();
   private active = new Set<CallSession>();
   /** Public URL the outside world can reach us at. Set after ngrok is up. */
   private publicUrl: string | null = null;
@@ -31,13 +38,16 @@ export class AppServer {
       }
       const callId = url.searchParams.get("callId") ?? "";
       const token = url.searchParams.get("token") ?? "";
-      if (!this.consumeToken(callId, token)) {
+      const pending = this.consumeToken(callId, token);
+      if (!pending) {
         warn("server", `rejecting WS upgrade for callId=${callId} (bad token)`);
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
       }
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.onTelnyxConnection(ws, callId));
+      this.wss.handleUpgrade(req, socket, head, (ws) =>
+        this.onTelnyxConnection(ws, callId, pending.codec),
+      );
     });
   }
 
@@ -96,17 +106,25 @@ export class AppServer {
       return;
     }
     const body = await readBody(req);
-    let parsed: { to?: string };
+    let parsed: { to?: string; codec?: string };
     try {
-      parsed = JSON.parse(body) as { to?: string };
+      parsed = JSON.parse(body) as { to?: string; codec?: string };
     } catch {
       res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "body must be JSON {\"to\":\"+1...\"}" }));
+      res.end(JSON.stringify({ error: "body must be JSON {\"to\":\"+1...\", \"codec\":\"pcmu|l16\"}" }));
       return;
     }
     if (!parsed.to || !/^\+\d{6,15}$/.test(parsed.to)) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "to must be E.164 (e.g. +13125550123)" }));
+      return;
+    }
+    let codec: CodecProfile;
+    try {
+      codec = CODECS[parseCodec(parsed.codec ?? "pcmu")];
+    } catch (e) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
       return;
     }
 
@@ -121,6 +139,7 @@ export class AppServer {
     this.pendingTokens.set(callIdPlaceholder, {
       token,
       expiresAt: Date.now() + 5 * 60_000,
+      codec,
     });
 
     try {
@@ -131,10 +150,11 @@ export class AppServer {
         from: this.cfg.telnyx.fromNumber,
         streamUrl,
         streamAuthToken: token,
+        codec,
         clientState: Buffer.from(callIdPlaceholder).toString("base64"),
       });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, ...result }));
+      res.end(JSON.stringify({ ok: true, codec: codec.id, ...result }));
     } catch (e) {
       this.pendingTokens.delete(callIdPlaceholder);
       const message = e instanceof Error ? e.message : String(e);
@@ -143,22 +163,22 @@ export class AppServer {
     }
   }
 
-  private consumeToken(callId: string, token: string): boolean {
+  private consumeToken(callId: string, token: string): PendingCall | null {
     const entry = this.pendingTokens.get(callId);
-    if (!entry) return false;
+    if (!entry) return null;
     if (entry.expiresAt < Date.now()) {
       this.pendingTokens.delete(callId);
-      return false;
+      return null;
     }
-    if (entry.token !== token) return false;
+    if (entry.token !== token) return null;
     this.pendingTokens.delete(callId);
-    return true;
+    return entry;
   }
 
-  private onTelnyxConnection(ws: WebSocket, callId: string): void {
-    log("server", `telnyx ws upgrade callId=${callId}`);
+  private onTelnyxConnection(ws: WebSocket, callId: string, codec: CodecProfile): void {
+    log("server", `telnyx ws upgrade callId=${callId} codec=${codec.id}`);
     let session: CallSession;
-    session = new CallSession(this.cfg, ws, () => this.active.delete(session));
+    session = new CallSession(this.cfg, codec, ws, () => this.active.delete(session));
     this.active.add(session);
   }
 }
