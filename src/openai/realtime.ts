@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import { log, warn, err } from "../log.js";
 import { GET_TODOS_TOOL } from "../tools/todos.js";
+import type { CodecProfile } from "../codecs.js";
 
 const OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime";
 
@@ -15,9 +16,14 @@ export interface OpenAIRealtimeOptions {
   apiKey: string;
   model: string;
   voice: string;
+  codec: CodecProfile;
   onAudioDelta: (base64Pcmu: string, itemId: string | undefined) => void;
   onSpeechStarted: () => void;
-  onFunctionCall: (call: { name: string; callId: string; arguments: string }) => void;
+  onFunctionCall: (call: {
+    name: string;
+    callId: string;
+    arguments: string;
+  }) => void;
   onSessionReady: () => void;
   onClose: () => void;
 }
@@ -47,7 +53,9 @@ export class OpenAIRealtimeClient {
     });
 
     this.ws.on("open", () => log("openai", "ws connected"));
-    this.ws.on("message", (data) => this.handleServerEvent(data.toString("utf8")));
+    this.ws.on("message", (data) =>
+      this.handleServerEvent(data.toString("utf8")),
+    );
     this.ws.on("close", (code, reason) => {
       log("openai", `ws closed code=${code} reason=${reason.toString()}`);
       this.opts.onClose();
@@ -137,11 +145,37 @@ export class OpenAIRealtimeClient {
         this.sendInitialSessionUpdate();
         break;
 
-      case "session.updated":
+      case "session.updated": {
+        // Verify the audio format OpenAI actually accepted matches what we
+        // requested. If the rate is silently coerced (e.g. we asked for
+        // pcm@16k but the server forces 24k), this is where it shows up.
+        const session = evt["session"] as
+          | {
+              audio?: {
+                input?: { format?: unknown };
+                output?: { format?: unknown };
+              };
+            }
+          | undefined;
+        const inputFmt = session?.audio?.input?.format;
+        const outputFmt = session?.audio?.output?.format;
+        const requestedJson = JSON.stringify(this.opts.codec.openaiFormat);
+        const inputJson = JSON.stringify(inputFmt);
+        const outputJson = JSON.stringify(outputFmt);
+        log(
+          "openai",
+          `session ready; effective audio in=${inputJson} out=${outputJson}`,
+        );
+        if (inputJson !== requestedJson || outputJson !== requestedJson) {
+          warn(
+            "openai",
+            `format mismatch! requested=${requestedJson} got input=${inputJson} output=${outputJson}`,
+          );
+        }
         this.sessionReady = true;
-        log("openai", "session ready");
         this.opts.onSessionReady();
         break;
+      }
 
       case "response.created":
         log("openai", "response.created — model started generating");
@@ -161,8 +195,8 @@ export class OpenAIRealtimeClient {
       case "response.output_audio.done":
         log(
           "openai",
-          `audio done — ${this.deltaCount} deltas, ~${this.deltaBytes} pcmu bytes (${Math.round(
-            this.deltaBytes / 8,
+          `audio done — ${this.deltaCount} deltas, ~${this.deltaBytes} bytes (${Math.round(
+            this.deltaBytes / this.opts.codec.openaiBytesPerMs,
           )} ms)`,
         );
         this.deltaCount = 0;
@@ -175,7 +209,14 @@ export class OpenAIRealtimeClient {
 
       case "response.done": {
         const response = evt["response"] as
-          | { output?: Array<{ type: string; name?: string; call_id?: string; arguments?: string }> }
+          | {
+              output?: Array<{
+                type: string;
+                name?: string;
+                call_id?: string;
+                arguments?: string;
+              }>;
+            }
           | undefined;
         for (const item of response?.output ?? []) {
           if (
@@ -205,6 +246,10 @@ export class OpenAIRealtimeClient {
   }
 
   private sendInitialSessionUpdate(): void {
+    log(
+      "openai",
+      `session.update requested format=${JSON.stringify(this.opts.codec.openaiFormat)}`,
+    );
     this.send({
       type: "session.update",
       session: {
@@ -213,11 +258,11 @@ export class OpenAIRealtimeClient {
         output_modalities: ["audio"],
         audio: {
           input: {
-            format: { type: "audio/pcmu" },
+            format: this.opts.codec.openaiFormat,
             turn_detection: { type: "server_vad" },
           },
           output: {
-            format: { type: "audio/pcmu" },
+            format: this.opts.codec.openaiFormat,
             voice: this.opts.voice,
           },
         },

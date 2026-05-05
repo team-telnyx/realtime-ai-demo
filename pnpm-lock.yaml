@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@alexanderolsen/libsamplerate-js':
+        specifier: ^2.1.2
+        version: 2.1.2
       '@ngrok/ngrok':
         specifier: ^1.7.0
         version: 1.7.0
@@ -32,6 +35,9 @@ importers:
         version: 6.0.3
 
 packages:
+
+  '@alexanderolsen/libsamplerate-js@2.1.2':
+    resolution: {integrity: sha512-pIXQDX/DZIgz6pKInUddDd6Tnq/s2E9g4ZITkKX60kxM/nAuZcxYa/z0y/jwJbjyp/oKe+8/qHLSqMzQ18xSiQ==}
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -326,6 +332,8 @@ packages:
         optional: true
 
 snapshots:
+
+  '@alexanderolsen/libsamplerate-js@2.1.2': {}
 
   '@esbuild/aix-ppc64@0.27.7':
     optional: true
