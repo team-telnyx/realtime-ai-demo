@@ -1,13 +1,12 @@
-import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdirSync } from "node:fs";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { resolve } from "node:path";
 import { log } from "../log.js";
 
 /**
  * Append-only dump of raw audio bytes to per-call files. Used for offline
  * debugging: we capture exactly what we received from each WS and exactly
- * what we forwarded, so the resample/byte-swap pipeline can be checked by
- * ear with the raw-to-wav tool.
+ * what we forwarded, so the resample pipeline can be checked by ear via
+ * `pnpm dump-to-wavs`.
  *
  * Opt in by setting CAPTURE_AUDIO=1 in the environment.
  */
