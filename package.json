@@ -1,0 +1,32 @@
+{
+  "name": "telnyx-realtime-ai-demo",
+  "version": "0.1.0",
+  "description": "Place a Telnyx call, bridge it to OpenAI Realtime, and answer 'what are my todos?' via a server-side tool call.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "watch": "tsx watch src/index.ts",
+    "debug": "tsx --inspect-brk src/index.ts",
+    "debug:attach": "tsx --inspect src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "call": "tsx src/cli/call.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ngrok/ngrok": "^1.7.0",
+    "dotenv": "^17.4.2",
+    "ws": "^8.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
+  }
+}
