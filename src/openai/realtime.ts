@@ -1,16 +1,23 @@
 import WebSocket from "ws";
 import { log, warn, err } from "../log.js";
-import { GET_TODOS_TOOL } from "../tools/todos.js";
+import { TOOLS } from "../tools/index.js";
 import type { CodecProfile } from "../codecs.js";
 
 const OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime";
 
 const SYSTEM_INSTRUCTIONS = `You are a friendly, concise voice assistant on a phone call.
 Keep replies short — one or two sentences — because the user is listening, not reading.
-You have a tool called get_todos_for_today. When the user asks anything about their todos,
-tasks, list, agenda, or what they need to do today, ALWAYS call that tool first, then read
-the result conversationally. Never invent todos that aren't in the tool result.
-Greet the caller briefly when you first connect.`;
+Greet the caller briefly when you first connect.
+
+Tools:
+- get_todos_for_today: When the user asks anything about their todos, tasks, list,
+  agenda, or what they need to do today, ALWAYS call this tool first, then read
+  the result conversationally. Never invent todos that aren't in the tool result.
+- end_call: When the user has clearly indicated they want to end the conversation
+  (e.g. "goodbye", "thanks, that's all", "I'm done"), say a brief farewell in the
+  SAME response and then call end_call. The system hangs up after your farewell
+  audio finishes playing. Do NOT call end_call if the user is still asking
+  questions or hasn't acknowledged ending the conversation.`;
 
 export interface OpenAIRealtimeOptions {
   apiKey: string;
@@ -89,10 +96,16 @@ export class OpenAIRealtimeClient {
   }
 
   /**
-   * Reply to a function call the model emitted, then ask it to continue
-   * generating a response with the new context.
+   * Reply to a function call the model emitted. Triggers a follow-up
+   * response by default, unless `triggerResponse: false` is passed (used
+   * when the bridge is about to hang up the call and another model turn
+   * would just be wasted compute).
    */
-  submitFunctionResult(callId: string, output: string): void {
+  submitFunctionResult(
+    callId: string,
+    output: string,
+    options: { triggerResponse?: boolean } = {},
+  ): void {
     this.send({
       type: "conversation.item.create",
       item: {
@@ -101,7 +114,9 @@ export class OpenAIRealtimeClient {
         output,
       },
     });
-    this.send({ type: "response.create" });
+    if (options.triggerResponse !== false) {
+      this.send({ type: "response.create" });
+    }
   }
 
   /**
@@ -267,7 +282,7 @@ export class OpenAIRealtimeClient {
           },
         },
         instructions: SYSTEM_INSTRUCTIONS,
-        tools: [GET_TODOS_TOOL],
+        tools: TOOLS,
       },
     });
   }

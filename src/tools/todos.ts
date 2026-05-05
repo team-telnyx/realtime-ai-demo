@@ -15,24 +15,7 @@ export const GET_TODOS_TOOL = {
   },
 };
 
-export interface ToolDispatchContext {
-  todosFile: string;
-}
-
-export async function dispatchTool(
-  name: string,
-  rawArgs: string,
-  ctx: ToolDispatchContext,
-): Promise<string> {
-  switch (name) {
-    case "get_todos_for_today":
-      return await readTodos(ctx.todosFile);
-    default:
-      return JSON.stringify({ error: `unknown tool: ${name}` });
-  }
-}
-
-async function readTodos(file: string): Promise<string> {
+export async function readTodos(file: string): Promise<string> {
   const path = resolve(process.cwd(), file);
   try {
     const contents = await readFile(path, "utf8");

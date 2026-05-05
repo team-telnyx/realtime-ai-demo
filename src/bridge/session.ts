@@ -6,7 +6,8 @@ import {
   type TelnyxStreamSender,
 } from "../telnyx/media-stream.js";
 import { OpenAIRealtimeClient } from "../openai/realtime.js";
-import { dispatchTool } from "../tools/todos.js";
+import { dispatchTool } from "../tools/index.js";
+import { hangup } from "../telnyx/api.js";
 import type { AppConfig } from "../config.js";
 import type { CodecProfile } from "../codecs.js";
 import { Int16Resampler } from "../audio/resample.js";
@@ -43,7 +44,16 @@ export class CallSession {
   private resamplersReady = false;
   private droppedBeforeReady = 0;
   private dumper: FrameDumper | null = null;
+  /** True once the model has called end_call. We send a Telnyx mark and wait
+   *  for it to come back (= playback drained) before invoking hangup. */
+  private endCallPending = false;
+  private endCallTimer: NodeJS.Timeout | null = null;
+  /** True once we've actually fired the Telnyx hangup API (or attempted to)
+   *  so we never double-send. */
+  private hangupSent = false;
   private closed = false;
+  private static readonly END_CALL_MARK = "end-call";
+  private static readonly END_CALL_TIMEOUT_MS = 6000;
 
   constructor(
     private readonly cfg: AppConfig,
@@ -151,6 +161,14 @@ export class CallSession {
         break;
 
       case "mark":
+        // Telnyx confirms a queued mark we sent has been reached in
+        // playback. For the end-call flow this is the cue to hang up: by
+        // now the caller has heard the model's farewell.
+        if (e.name === CallSession.END_CALL_MARK && this.endCallPending) {
+          this.performHangup("end_call mark drained").catch((cause) =>
+            err("bridge", "hangup failed", cause),
+          );
+        }
         break;
 
       case "dtmf":
@@ -237,10 +255,56 @@ export class CallSession {
     arguments: string;
   }): Promise<void> {
     log("bridge", `tool call ${call.name} args=${call.arguments}`);
-    const output = await dispatchTool(call.name, call.arguments, {
+    const result = await dispatchTool(call.name, call.arguments, {
       todosFile: this.cfg.todosFile,
+      onEndCall: () => this.onEndCallRequested(),
     });
-    this.openai.submitFunctionResult(call.callId, output);
+    this.openai.submitFunctionResult(call.callId, result.output, {
+      triggerResponse: !result.suppressNextResponse,
+    });
+  }
+
+  /** Called from the end_call tool. Sends a Telnyx mark to ride behind any
+   *  queued farewell audio; the actual hangup waits for that mark to come
+   *  back, with a timeout fallback in case Telnyx never returns it. */
+  private onEndCallRequested(): void {
+    if (this.endCallPending) return;
+    this.endCallPending = true;
+    if (!this.telnyx) {
+      // No stream to drain; hang up directly.
+      this.performHangup("end_call but no telnyx stream").catch((cause) =>
+        err("bridge", "hangup failed", cause),
+      );
+      return;
+    }
+    log("bridge", "end_call requested; mark sent, waiting for playback to drain");
+    this.telnyx.sendMark(CallSession.END_CALL_MARK);
+    this.endCallTimer = setTimeout(() => {
+      this.performHangup("end_call timeout").catch((cause) =>
+        err("bridge", "hangup failed", cause),
+      );
+    }, CallSession.END_CALL_TIMEOUT_MS);
+  }
+
+  private async performHangup(reason: string): Promise<void> {
+    if (this.hangupSent) return;
+    this.hangupSent = true;
+    if (this.endCallTimer) {
+      clearTimeout(this.endCallTimer);
+      this.endCallTimer = null;
+    }
+    if (!this.callControlId) return;
+    log("bridge", `hanging up call=${this.callControlId} reason=${reason}`);
+    try {
+      await hangup({
+        apiKey: this.cfg.telnyx.apiKey,
+        callControlId: this.callControlId,
+      });
+    } catch (e) {
+      err("bridge", "hangup api error", e);
+    }
+    // Telnyx will send call.hangup → telnyx-stop on the WS, which triggers
+    // shutdown() naturally. No need to call it ourselves.
   }
 
   private estimateMsFromBase64(b64: string): number {
@@ -252,6 +316,10 @@ export class CallSession {
     if (this.closed) return;
     this.closed = true;
     log("bridge", `shutting down (${reason}) call=${this.callControlId ?? "?"}`);
+    if (this.endCallTimer) {
+      clearTimeout(this.endCallTimer);
+      this.endCallTimer = null;
+    }
     this.openai.close();
     this.telnyx?.close(reason);
     this.telnyx = null;
